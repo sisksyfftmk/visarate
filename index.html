@@ -1,0 +1,95 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>visa denial rate</title>
+    <script src="https://cdn.jsdelivr.net/npm/d3@7"></script>
+    <script src="https://unpkg.com/topojson-client@3"></script>
+    <style>
+      .tooltip {
+        position: absolute;
+        text-align: center;
+        padding: 8px;
+        font-size: 14px;
+        background: rgba(255, 255, 255, 0.95);
+        border: 1px solid #999;
+        border-radius: 4px;
+        pointer-events: none;
+        opacity: 0;
+        box-shadow: 0px 2px 4px rgba(0,0,0,0.2);
+      }
+    </style>
+  </head>
+  <body>
+    <h1>Africa, the Middle East, and <span style="color: #d73027;">Canada</span></h1>
+    <h2>Countries with High U.S. Visa Denial Rates</h2>
+    <div id="my-svg-chart"></div>
+
+    <script>
+      const width = 928;
+      const marginTop = 46;
+      const height = width / 2 + marginTop;
+      const projection = d3.geoEqualEarth().fitExtent([[2, marginTop + 2], [width - 2, height]], {type: "Sphere"});
+      const path = d3.geoPath(projection);
+
+      Promise.all([
+        d3.json("https://cdn.jsdelivr.net/npm/world-atlas@2/countries-110m.json"),
+        d3.csv("2025_us_b_visa_denial_rate.csv")
+      ]).then(([world, visaData]) => {
+        visaData.forEach(d => {
+          d.rate = +d["FY25 ADJUSTED REFUSAL RATE"].replace("%", "");
+        });
+        const rates = new Map(visaData.map(d => [d.NATIONALITY, d.rate]));
+        const color = d3.scaleSequential(d3.extent(Array.from(rates.values())), d3.interpolateReds);
+        
+        const svg = d3.select("#my-svg-chart").append("svg")
+            .attr("width", width).attr("height", height)
+            .attr("viewBox", [0, 0, width, height]);
+
+        const tooltip = d3.select("body").append("div").attr("class", "tooltip");
+        const countries = topojson.feature(world, world.objects.countries);
+
+        svg.append("g")
+            .selectAll("path")
+            .data(countries.features)
+            .join("path")
+            .attr("d", path)
+            .attr("fill", d => {
+              const rate = rates.get(d.properties.name.toUpperCase());
+              return rate !== undefined ? color(rate) : "#eeeeee";
+            })
+            .on("mouseenter", function(event, d) {
+              const rate = rates.get(d.properties.name.toUpperCase());
+              tooltip.html(`<strong>${d.properties.name}</strong><br>${rate !== undefined ? rate + "%" : "no data"}`).style("opacity", 1);
+              d3.select(this).attr("stroke", "#333").attr("stroke-width", 2).raise();
+            })
+            .on("mousemove", e => tooltip.style("left", (e.pageX + 15) + "px").style("top", (e.pageY - 20) + "px"))
+            .on("mouseleave", function() {
+              tooltip.style("opacity", 0);
+              d3.select(this).attr("stroke", null);
+            });
+
+        svg.append("path").datum(topojson.mesh(world, world.objects.countries, (a, b) => a !== b))
+            .attr("fill", "none").attr("stroke", "white").attr("d", path);
+
+        svg.append("g").selectAll("path").data(countries.features.filter(d => d.properties.name.toUpperCase() === "CANADA"))
+            .join("path").attr("d", path).attr("fill", "none").attr("stroke", "#222").attr("stroke-width", 2.5).style("pointer-events", "none");
+    
+        const legendWidth = 200;
+        const [minRate, maxRate] = color.domain();
+        const defs = svg.append("defs");
+        const gradient = defs.append("linearGradient").attr("id", "linear-gradient");
+        gradient.selectAll("stop").data(d3.ticks(0, 1, 10)).join("stop")
+            .attr("offset", d => d * 100 + "%").attr("stop-color", d => color(minRate + d * (maxRate - minRate)));
+
+        const legend = svg.append("g").attr("transform", `translate(${(width - legendWidth) / 2}, ${height - 50})`);
+        legend.append("rect").attr("width", legendWidth).attr("height", 10).style("fill", "url(#linear-gradient)");
+
+        const scale = d3.scaleLinear().domain([minRate, maxRate]).range([0, legendWidth]);
+        legend.append("g").call(d3.axisBottom(scale).ticks(5).tickFormat(d => d + "%").tickSize(14));
+        legend.append("text").attr("x", 0).attr("y", -8).attr("font-size", "12px").attr("font-weight", "bold").text("Visa Denial Rate (%)");
+      });
+    </script>
+  </body>
+</html>
